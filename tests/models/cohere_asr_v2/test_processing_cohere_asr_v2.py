@@ -13,6 +13,10 @@
 # limitations under the License.
 """Testing suite for the Cohere ASR v2 processor."""
 
+import json
+import os
+import shutil
+import tempfile
 import unittest
 
 import numpy as np
@@ -321,3 +325,46 @@ class CohereAsrV2ProcessorTest(ProcessorTesterMixin, unittest.TestCase):
         self.assertAlmostEqual(boundary["chunks"][0]["timestamp"][1], 66 * 0.01, places=2)
         self.assertNotEqual(boundary["chunks"][0]["timestamp"], ctc["chunks"][0]["timestamp"])
         self.assertEqual(boundary["chunks"][1]["timestamp"], ctc["chunks"][1]["timestamp"])
+
+
+class CohereAsrV2ProcessorOfflineTest(unittest.TestCase):
+    """Load the processor from a cached repo id, offline, without the alignment tokenizer fallback."""
+
+    def test_offline_load_keeps_the_alignment_tokenizer(self):
+        from tokenizers import Tokenizer, models, pre_tokenizers
+
+        from transformers import AutoProcessor, CohereAsrFeatureExtractor, TokenizersBackend
+
+        word_start = "\u2581"
+
+        def make_tokenizer(vocab):
+            backend = Tokenizer(models.WordLevel(vocab=vocab, unk_token="<unk>"))
+            backend.pre_tokenizer = pre_tokenizers.Whitespace()
+            return TokenizersBackend(tokenizer_object=backend)
+
+        root = make_tokenizer({word_start: 0, "hello": 1, "world": 2, "<unk>": 3})
+        alignment = make_tokenizer({word_start: 0, "hello": 1, "<unk>": 2})
+        processor = CohereAsrV2Processor(CohereAsrFeatureExtractor(), root, alignment)
+
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        model_dir = os.path.join(tmp, "model")
+        processor.save_pretrained(model_dir)
+        self.assertTrue(os.path.isfile(os.path.join(model_dir, "alignment_tokenizer", "tokenizer.json")))
+        # The model config lives at the repository root, not inside the tokenizer subfolder.
+        with open(os.path.join(model_dir, "config.json"), "w", encoding="utf-8") as f:
+            json.dump({}, f)
+
+        # Mirror the Hub cache layout: models--<org>--<name>/snapshots/<sha> with a refs/main pointer.
+        sha = "0" * 40
+        cache = os.path.join(tmp, "cache")
+        repo_dir = os.path.join(cache, "models--tiny--cohere-asr-v2")
+        shutil.copytree(model_dir, os.path.join(repo_dir, "snapshots", sha))
+        os.makedirs(os.path.join(repo_dir, "refs"))
+        with open(os.path.join(repo_dir, "refs", "main"), "w", encoding="utf-8") as f:
+            f.write(sha)
+
+        loaded = AutoProcessor.from_pretrained("tiny/cohere-asr-v2", cache_dir=cache, local_files_only=True)
+
+        self.assertEqual(len(loaded.tokenizer), 4)
+        self.assertEqual(len(loaded.alignment_tokenizer), 3)

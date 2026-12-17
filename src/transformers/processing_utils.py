@@ -2039,6 +2039,34 @@ class ProcessorMixin(PushToHubMixin):
 
         cls._auto_class = auto_class
 
+    @staticmethod
+    def _local_snapshot_dir_with_subfolder(pretrained_model_name_or_path, subfolder, **kwargs):
+        """
+        Return the local snapshot directory of `pretrained_model_name_or_path` that contains `subfolder`, or `None`
+        if that subfolder is not available locally (or if the checkpoint is already a local directory).
+        """
+        if os.path.isdir(pretrained_model_name_or_path):
+            return None
+        try:
+            from huggingface_hub import try_to_load_from_cache
+        except ImportError:
+            return None
+        subfolder = subfolder.replace(os.sep, "/")
+        for filename in ("tokenizer.json", "tokenizer_config.json", "vocab.json", "spiece.model"):
+            try:
+                cached = try_to_load_from_cache(
+                    repo_id=pretrained_model_name_or_path,
+                    filename=f"{subfolder}/{filename}",
+                    revision=kwargs.get("revision"),
+                    cache_dir=kwargs.get("cache_dir"),
+                )
+            except Exception:
+                return None
+            if isinstance(cached, str):
+                # `<snapshot>/<subfolder>/<filename>` -> `<snapshot>`
+                return os.path.dirname(os.path.dirname(cached))
+        return None
+
     @classmethod
     def _load_tokenizer_from_pretrained(
         cls, sub_processor_type, pretrained_model_name_or_path, subfolder="", **kwargs
@@ -2060,7 +2088,23 @@ class ProcessorMixin(PushToHubMixin):
                 tokenizer = auto_processor_class.from_pretrained(
                     pretrained_model_name_or_path, subfolder=tokenizer_subfolder, **kwargs
                 )
-            except (OSError, ValueError):
+            except (OSError, ValueError) as error:
+                # The subfolder may exist in the checkpoint but be unreachable through the hub API, e.g. when
+                # `local_files_only=True` is used and the model `config.json` cannot be resolved *inside* the
+                # tokenizer subfolder, or when the cache only holds part of the repository. Falling back to the
+                # root tokenizer would silently swap the vocabulary, so retry from the local snapshot instead.
+                local_snapshot = cls._local_snapshot_dir_with_subfolder(
+                    pretrained_model_name_or_path, tokenizer_subfolder, **kwargs
+                )
+                if local_snapshot is not None:
+                    local_kwargs = {k: v for k, v in kwargs.items() if k not in ("revision", "local_files_only")}
+                    logger.warning(
+                        f"Could not load tokenizer from subfolder `{tokenizer_subfolder}` with the hub API "
+                        f"({error}). Loading it from the local snapshot `{local_snapshot}` instead."
+                    )
+                    return auto_processor_class.from_pretrained(
+                        local_snapshot, subfolder=tokenizer_subfolder, local_files_only=True, **local_kwargs
+                    )
                 fallback_folder = "the root directory" if not subfolder else f"subfolder `{subfolder}`"
                 logger.warning(
                     f"Could not load tokenizer from subfolder `{tokenizer_subfolder}`. "
