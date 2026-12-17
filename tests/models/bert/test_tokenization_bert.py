@@ -13,6 +13,9 @@
 # limitations under the License.
 
 
+import json
+import os
+import tempfile
 import unittest
 
 from transformers.models.bert.tokenization_bert import (
@@ -44,3 +47,18 @@ class BertTokenizationTest(TokenizerTesterMixin, unittest.TestCase):
             tokenizer.decode([token_ids], clean_up_tokenization_spaces=False),
             ["hello , world !"],
         )
+
+    def test_vocab_file_keeps_pieces_that_start_or_end_with_whitespace(self):
+        # A `vocab.txt` loaded without a `tokenizer.json` used to be read by `WordPiece.read_file`, which
+        # strips every line, so "छ\u202f" became "छ" and took over the id of the plain piece.
+        vocab = ["[PAD]", "[UNK]", "[CLS]", "[SEP]", "[MASK]", "हो", "गया", "छ", "हो\u00a0", "छ\u202f"]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with open(os.path.join(tmpdir, "vocab.txt"), "w", encoding="utf-8") as f:
+                f.write("\n".join(vocab) + "\n")
+            with open(os.path.join(tmpdir, "tokenizer_config.json"), "w", encoding="utf-8") as f:
+                json.dump({"tokenizer_class": "BertTokenizer", "do_lower_case": False, "strip_accents": False}, f)
+
+            tokenizer = BertTokenizer.from_pretrained(tmpdir)
+
+        self.assertEqual(len(tokenizer), len(vocab))
+        self.assertEqual(tokenizer.convert_tokens_to_ids(["छ", "छ\u202f"]), [7, 9])

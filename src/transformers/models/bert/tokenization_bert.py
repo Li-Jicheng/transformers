@@ -92,6 +92,11 @@ class BertTokenizer(TokenizersBackend):
         self.do_lower_case = do_lower_case
         self.tokenize_chinese_chars = tokenize_chinese_chars
         self.strip_accents = strip_accents
+        if isinstance(vocab, str):
+            # A bare `vocab.txt` path reaches `WordPiece` through the fallback in
+            # `tokenization_utils_tokenizers`, and `WordPiece.read_file` strips the whitespace of every
+            # line. Read the file here instead, so that pieces such as "छ\u202f" keep their own id.
+            vocab = load_vocab(vocab)
         if vocab is None:
             vocab = {
                 str(pad_token): 0,
