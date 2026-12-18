@@ -330,7 +330,8 @@ class CohereAsrV2ProcessorTest(ProcessorTesterMixin, unittest.TestCase):
 class CohereAsrV2ProcessorOfflineTest(unittest.TestCase):
     """Load the processor from a cached repo id, offline, without the alignment tokenizer fallback."""
 
-    def test_offline_load_keeps_the_alignment_tokenizer(self):
+    @parameterized.expand([("",), ("speech",)])
+    def test_offline_load_keeps_the_alignment_tokenizer(self, subfolder):
         from tokenizers import Tokenizer, models, pre_tokenizers
 
         from transformers import AutoProcessor, CohereAsrFeatureExtractor, TokenizersBackend
@@ -359,12 +360,14 @@ class CohereAsrV2ProcessorOfflineTest(unittest.TestCase):
         sha = "0" * 40
         cache = os.path.join(tmp, "cache")
         repo_dir = os.path.join(cache, "models--tiny--cohere-asr-v2")
-        shutil.copytree(model_dir, os.path.join(repo_dir, "snapshots", sha))
+        shutil.copytree(model_dir, os.path.join(repo_dir, "snapshots", sha, subfolder))
         os.makedirs(os.path.join(repo_dir, "refs"))
         with open(os.path.join(repo_dir, "refs", "main"), "w", encoding="utf-8") as f:
             f.write(sha)
 
-        loaded = AutoProcessor.from_pretrained("tiny/cohere-asr-v2", cache_dir=cache, local_files_only=True)
+        loaded = AutoProcessor.from_pretrained(
+            "tiny/cohere-asr-v2", subfolder=subfolder, cache_dir=cache, local_files_only=True
+        )
 
         self.assertEqual(len(loaded.tokenizer), 4)
         self.assertEqual(len(loaded.alignment_tokenizer), 3)

@@ -2064,7 +2064,7 @@ class ProcessorMixin(PushToHubMixin):
                 return None
             if isinstance(cached, str):
                 # `<snapshot>/<subfolder>/<filename>` -> `<snapshot>`
-                return os.path.dirname(os.path.dirname(cached))
+                return str(Path(cached).parents[len(Path(subfolder).parts)])
         return None
 
     @classmethod
